@@ -6,7 +6,7 @@ export async function middleware(request: NextRequest) {
     request,
   })
 
-  const _supabase = createServerClient(
+  const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
@@ -29,6 +29,17 @@ export async function middleware(request: NextRequest) {
     }
   )
 
+  // Refresh and verify the session before server components read it.
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user && ['/dashboard', '/models', '/games', '/account'].some((path) => request.nextUrl.pathname === path || request.nextUrl.pathname.startsWith(`${path}/`))) {
+    const url = request.nextUrl.clone()
+    url.pathname = '/login'
+    url.search = ''
+    url.searchParams.set('next', request.nextUrl.pathname + request.nextUrl.search)
+    const response = NextResponse.redirect(url)
+    supabaseResponse.cookies.getAll().forEach((cookie) => response.cookies.set(cookie))
+    return response
+  }
   return supabaseResponse
 }
 

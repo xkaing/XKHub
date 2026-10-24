@@ -32,3 +32,6 @@ build
 
 # Personal exports
 exports/
+
+# Supabase CLI cache
+supabase/.temp/

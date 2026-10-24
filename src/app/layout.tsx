@@ -9,7 +9,7 @@ const oxanium = Oxanium({ subsets: ['latin'], variable: '--font-oxanium' })
 
 export const metadata: Metadata = {
   title: 'XKHub',
-  description: '个人数据后台，用于整理模型、游戏、奖杯和消费记录。',
+  description: '个人数据后台，用于管理模型收藏与 PSN 奖杯。',
 }
 
 const themeScript = `

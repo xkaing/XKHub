@@ -27,8 +27,9 @@ create table if not exists public.model_items (
   purchase_platform text,
   seller text,
   order_no text,
+  product_url text check (product_url is null or product_url ~* '^https?://[^[:space:]]+$'),
 
-  status text not null default 'owned'
+  status text not null default 'preorder'
     check (status in ('preorder', 'owned', 'gifted')),
 
   tags text[] not null default '{}',

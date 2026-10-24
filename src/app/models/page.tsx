@@ -1,8 +1,10 @@
+import { requireAdmin } from '@/lib/auth/server'
 import { AppShell } from '@/components/app-shell'
 import { ModelItemsManager } from '@/components/models/model-items-manager'
 import { PageHeader } from '@/components/page-header'
 
-export default function ModelsPage() {
+export default async function ModelsPage() {
+  await requireAdmin('/models')
   return (
     <AppShell>
       <PageHeader

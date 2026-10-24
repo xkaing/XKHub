@@ -1,3 +1,4 @@
+import { requireAdmin } from '@/lib/auth/server'
 import { AppShell } from '@/components/app-shell'
 import { GamesTable } from '@/components/games/games-table'
 import { PsnAccountOverview } from '@/components/games/psn-account-overview'
@@ -8,6 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { getGamesData } from '@/lib/data/games.server'
 
 export default async function GamesPage() {
+  await requireAdmin('/games')
   const { games, summary } = await getGamesData()
 
   return (
@@ -15,8 +17,8 @@ export default async function GamesPage() {
       <PageHeader
         eyebrow="Games / PSN"
         badge="Synced"
-        title="游戏与 PSN 奖杯"
-        description="从 PSN 同步的游戏列表、游玩时长和奖杯完成度。购买记录稍后可以手动补充。"
+        title="PSN 奖杯"
+        description="从 PSN 同步的游戏列表、游玩时长和奖杯完成度。"
       />
 
       <PsnAccountOverview summary={summary} />

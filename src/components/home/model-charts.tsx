@@ -1,5 +1,9 @@
 'use client'
 
+import { useState } from 'react'
+
+import { Button } from '@/components/ui/button'
+import { ButtonGroup } from '@/components/ui/button-group'
 import { Bar, BarChart, Cell, Label, LabelList, Pie, PieChart, XAxis, YAxis } from 'recharts'
 
 import {
@@ -9,13 +13,7 @@ import {
   type ChartConfig,
 } from '@/components/ui/chart'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import type { ModelItem } from '@/types'
-
-type MonthlyChartData = {
-  month: string
-  count: number
-  amount: number
-}
+import type { ModelChartData } from '@/lib/data/model-chart-types'
 
 type PieChartData = {
   name: string
@@ -39,20 +37,20 @@ const seriesChartConfig = {
   value: {
     label: '模型数量',
   },
-  'Warhammer 40,000': {
-    label: 'Warhammer 40,000',
+  'WARHAMMER 40,000': {
+    label: 'WARHAMMER 40,000',
     color: 'var(--chart-3)',
   },
-  'The Horus Heresy': {
-    label: 'The Horus Heresy',
+  'THE HORUS HERESY': {
+    label: 'THE HORUS HERESY',
     color: 'var(--chart-4)',
   },
-  'Space Marine 2': {
-    label: 'Space Marine 2',
+  'SPACE MARINE 2': {
+    label: 'SPACE MARINE 2',
     color: 'var(--chart-1)',
   },
-  'Secret Level': {
-    label: 'Secret Level',
+  'SECRET LEVEL': {
+    label: 'SECRET LEVEL',
     color: 'var(--chart-2)',
   },
   未分类: {
@@ -81,27 +79,33 @@ const priceRangeChartConfig = {
 
 const chartColors = ['var(--chart-3)', 'var(--chart-4)', 'var(--chart-1)', 'var(--chart-2)', 'var(--chart-5)']
 
-export function HomeModelCharts({ items }: { items: ModelItem[] }) {
-  const monthlyData = getMonthlyChartData(items)
-  const seriesData = getSeriesPieData(items)
-  const priceRangeData = getPriceRangePieData(items)
+export function HomeModelCharts({ data }: { data: ModelChartData }) {
+  const [metric, setMetric] = useState<'count' | 'amount'>('count')
+  const monthlyData = data.monthly
+  const seriesData = toPieData(new Map(data.series.map(({ name, value }) => [name, value])), formatSeriesLabel)
+  const priceRangeData = toPieData(new Map(data.priceRanges.map(({ name, value }) => [name, value])), (name) => name)
   const totalModels = seriesData.reduce((sum, item) => sum + item.value, 0)
   const totalAmount = priceRangeData.reduce((sum, item) => sum + item.value, 0)
 
   return (
     <section className="grid gap-4">
       <Card>
-        <CardHeader>
-          <CardTitle className="text-2xl">月度模型趋势</CardTitle>
-          <CardDescription className="text-base">按购买月份统计模型数量和实付金额。</CardDescription>
+        <CardHeader className="gap-4 sm:flex sm:flex-row sm:items-center sm:justify-between">
+          <div className="space-y-1.5">
+            <CardTitle className="text-2xl">月度模型趋势</CardTitle>
+            <CardDescription className="text-base">按购买月份统计{monthlyChartConfig[metric].label}。</CardDescription>
+          </div>
+          <ButtonGroup aria-label="月度趋势指标">
+            <Button variant={metric === 'count' ? 'default' : 'outline'} aria-pressed={metric === 'count'} onClick={() => setMetric('count')}>数量</Button>
+            <Button variant={metric === 'amount' ? 'default' : 'outline'} aria-pressed={metric === 'amount'} onClick={() => setMetric('amount')}>金额</Button>
+          </ButtonGroup>
         </CardHeader>
         <CardContent>
           {monthlyData.length > 0 ? (
             <ChartContainer config={monthlyChartConfig} className="h-[340px] w-full">
               <BarChart accessibilityLayer data={monthlyData} margin={{ top: 28, right: 18, left: 18, bottom: 8 }}>
                 <XAxis dataKey="month" tickLine={false} axisLine={false} tickMargin={16} className="text-sm" />
-                <YAxis yAxisId="count" hide />
-                <YAxis yAxisId="amount" orientation="right" hide />
+                <YAxis hide />
                 <ChartTooltip
                   cursor={false}
                   content={
@@ -123,16 +127,13 @@ export function HomeModelCharts({ items }: { items: ModelItem[] }) {
                     />
                   }
                 />
-                <Bar yAxisId="count" dataKey="count" fill="var(--color-count)" radius={0}>
-                  <LabelList dataKey="count" position="top" className="fill-foreground" fontSize={13} />
-                </Bar>
-                <Bar yAxisId="amount" dataKey="amount" fill="var(--color-amount)" radius={0}>
+                <Bar key={metric} dataKey={metric} fill={`var(--color-${metric})`} radius={0}>
                   <LabelList
-                    dataKey="amount"
+                    dataKey={metric}
                     position="top"
                     className="fill-foreground"
                     fontSize={13}
-                    formatter={(value) => formatCompactCurrency(Number(value ?? 0))}
+                    formatter={(value) => metric === 'amount' ? formatCompactCurrency(Number(value ?? 0)) : `${value} 个`}
                   />
                 </Bar>
               </BarChart>
@@ -259,54 +260,6 @@ function ChartEmptyState({ label }: { label: string }) {
   return <div className="flex h-[320px] items-center justify-center text-sm text-muted-foreground">{label}</div>
 }
 
-function getMonthlyChartData(items: ModelItem[]): MonthlyChartData[] {
-  const counts = new Map<string, MonthlyChartData>()
-
-  for (const item of items) {
-    if (!item.purchaseDate) continue
-    const date = new Date(item.purchaseDate)
-    if (Number.isNaN(date.getTime())) continue
-
-    const month = `${date.getFullYear()}/${String(date.getMonth() + 1).padStart(2, '0')}`
-    const entry = counts.get(month) ?? { month, count: 0, amount: 0 }
-    entry.count += 1
-    entry.amount += item.purchasePrice ?? 0
-    counts.set(month, entry)
-  }
-
-  return Array.from(counts.values()).sort((first, second) => first.month.localeCompare(second.month))
-}
-
-function getSeriesPieData(items: ModelItem[]): PieChartData[] {
-  const counts = new Map<string, number>()
-
-  for (const item of items) {
-    const series = item.series?.trim() || '未分类'
-    counts.set(series, (counts.get(series) ?? 0) + 1)
-  }
-
-  return toPieData(counts, formatSeriesLabel)
-}
-
-function getPriceRangePieData(items: ModelItem[]): PieChartData[] {
-  const counts = new Map<string, number>([
-    ['1-200', 0],
-    ['200-400', 0],
-    ['400+', 0],
-  ])
-
-  for (const item of items) {
-    const price = item.purchasePrice
-    if (price === null || price <= 0) continue
-
-    if (price < 200) counts.set('1-200', (counts.get('1-200') ?? 0) + price)
-    else if (price < 400) counts.set('200-400', (counts.get('200-400') ?? 0) + price)
-    else counts.set('400+', (counts.get('400+') ?? 0) + price)
-  }
-
-  return toPieData(counts, (value) => value).filter((item) => item.value > 0)
-}
-
 function toPieData(counts: Map<string, number>, formatLabel: (value: string) => string): PieChartData[] {
   return Array.from(counts, ([name, value], index) => ({
     name,
@@ -319,10 +272,10 @@ function toPieData(counts: Map<string, number>, formatLabel: (value: string) => 
 }
 
 function formatSeriesLabel(series: string) {
-  if (series === 'Warhammer 40,000') return '40K'
-  if (series === 'The Horus Heresy') return 'Heresy'
-  if (series === 'Space Marine 2') return 'SM2'
-  if (series === 'Secret Level') return 'Secret'
+  if (series === 'WARHAMMER 40,000') return '40K'
+  if (series === 'THE HORUS HERESY') return 'HERESY'
+  if (series === 'SPACE MARINE 2') return 'SM2'
+  if (series === 'SECRET LEVEL') return 'SECRET'
   return series.length > 10 ? `${series.slice(0, 10)}...` : series
 }
 

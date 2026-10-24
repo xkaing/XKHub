@@ -17,8 +17,8 @@ export default function GamesLoading() {
       <PageHeader
         eyebrow="Games / PSN"
         badge="Synced"
-        title="游戏与 PSN 奖杯"
-        description="从 PSN 同步的游戏列表、游玩时长和奖杯完成度。购买记录稍后可以手动补充。"
+        title="PSN 奖杯"
+        description="从 PSN 同步的游戏列表、游玩时长和奖杯完成度。"
       />
 
       <PsnOverviewSkeleton />

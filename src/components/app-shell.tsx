@@ -4,9 +4,6 @@ import Link from 'next/link'
 import Image from 'next/image'
 import { usePathname } from 'next/navigation'
 import {
-  CalendarDays,
-  Cat,
-  ChartNoAxesCombined,
   Check,
   Gamepad2,
   LayoutDashboard,
@@ -22,15 +19,12 @@ import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import logo from '@/logo.png'
+import { AccountMenu } from '@/components/auth/account-menu'
 
 const navItems = [
-  { href: '/', label: '总览', icon: LayoutDashboard },
-  { href: '/monthly', label: '本月动态', icon: CalendarDays },
+  { href: '/dashboard', label: '数据总览', icon: LayoutDashboard },
   { href: '/models', label: '模型收藏', icon: PackageSearch },
-  { href: '/games', label: '游戏与奖杯', icon: Gamepad2 },
-  { href: '/buy-games', label: 'PS 游戏购买记录', icon: Gamepad2 },
-  { href: '/insights', label: '统计分析', icon: ChartNoAxesCombined },
-  { href: '/ai', label: '酸菜', icon: Cat },
+  { href: '/games', label: 'PSN 奖杯', icon: Gamepad2 },
 ]
 
 type ThemeMode = 'light' | 'dark' | 'system'
@@ -114,6 +108,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               )
             })}
           </nav>
+          <div className="border-t p-3"><AccountMenu collapsed={collapsed} /></div>
 
         </div>
       </aside>
@@ -167,6 +162,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 )
               })}
             </div>
+            <div className="xl:hidden"><AccountMenu collapsed /></div>
           </div>
         </header>
 

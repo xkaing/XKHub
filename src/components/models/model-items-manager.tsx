@@ -6,7 +6,6 @@ import Image from 'next/image'
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, Edit, ImagePlus, Loader2, Plus, RefreshCw } from 'lucide-react'
 
 import { AnimatedNumber } from '@/components/animated-number'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { DatePicker } from '@/components/ui/date-picker'
@@ -40,9 +39,9 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { Textarea } from '@/components/ui/textarea'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { createClient } from '@/lib/supabase/client'
-import { normalizeModelSeries, parseTags } from '@/lib/data/models'
+import { getModelSummary, isValidProductUrl, normalizeModelSeries } from '@/lib/data/models'
 import { cn } from '@/lib/utils'
 import type { CurrencyCode, ModelItem, ModelItemStatus } from '@/types'
 
@@ -63,6 +62,7 @@ type ModelItemRow = {
   currency: CurrencyCode | null
   purchase_platform: string | null
   seller: string | null
+  product_url: string | null
   order_no: string | null
   status: string | null
   tags: string[] | null
@@ -73,7 +73,6 @@ type ModelItemRow = {
 
 type ModelFormState = {
   name: string
-  brand: string
   ip: string
   universe: string
   series: string
@@ -87,10 +86,9 @@ type ModelFormState = {
   currency: CurrencyCode
   purchasePlatform: string
   seller: string
+  productUrl: string
   orderNo: string
   status: ModelItemStatus
-  tags: string
-  note: string
 }
 
 type SortKey = 'price' | 'status' | 'purchaseDate'
@@ -104,16 +102,14 @@ type FilterState = {
 type ProtectedAction =
   | { type: 'create' }
   | { type: 'edit'; item: ModelItem }
+  | { type: 'status'; item: ModelItem; status: ModelItemStatus }
 
-const modelAccessKey = 'XKAI'
-const modelAccessSessionKey = 'xkhub:model-access-key'
 
 const emptyForm: ModelFormState = {
   name: '',
-  brand: 'JOYTOY',
   ip: 'Warhammer',
-  universe: 'Warhammer 40K',
-  series: 'Warhammer 40,000',
+  universe: '',
+  series: 'WARHAMMER 40,000',
   faction: '',
   characterName: '',
   imageUrl: '',
@@ -122,52 +118,43 @@ const emptyForm: ModelFormState = {
   originalPrice: '',
   purchasePrice: '',
   currency: 'CNY',
-  purchasePlatform: '淘宝',
+  purchasePlatform: '',
   seller: '暗源旗舰店',
+  productUrl: '',
   orderNo: '',
-  status: 'owned',
-  tags: '',
-  note: '',
+  status: 'preorder',
 }
 
 const statusMeta: Record<
   ModelItemStatus,
   {
     label: string
-    badgeVariant: 'default' | 'secondary' | 'destructive'
     toneClassName: string
   }
 > = {
   owned: {
     label: '入库',
-    badgeVariant: 'default',
-    toneClassName: 'text-primary',
+    toneClassName: 'text-emerald-600 dark:text-emerald-400',
   },
   gifted: {
     label: '赠送',
-    badgeVariant: 'secondary',
     toneClassName: 'text-muted-foreground',
   },
   preorder: {
-    label: '预定',
-    badgeVariant: 'destructive',
+    label: '预购',
     toneClassName: 'text-destructive',
   },
 }
 
-const statusOptions: Array<{ value: ModelItemStatus; label: string }> = [
-  { value: 'preorder', label: statusMeta.preorder.label },
-  { value: 'owned', label: statusMeta.owned.label },
-  { value: 'gifted', label: statusMeta.gifted.label },
+const statusOptions: Array<{ value: ModelItemStatus; label: string; className: string }> = [
+  { value: 'preorder', label: statusMeta.preorder.label, className: statusMeta.preorder.toneClassName },
+  { value: 'owned', label: statusMeta.owned.label, className: statusMeta.owned.toneClassName },
+  { value: 'gifted', label: statusMeta.gifted.label, className: statusMeta.gifted.toneClassName },
 ]
 
-const brandOptions = ['JOYTOY', 'LEGO', 'BANDAI']
-const ipOptions = ['Warhammer', 'GUNDAM']
-const universeOptions = ['Warhammer 30K', 'Warhammer 40K']
-const seriesOptions = ['Warhammer 40,000', 'The Horus Heresy', 'Space Marine 2', 'Secret Level']
-const purchasePlatformOptions = ['淘宝', '京东', '咸鱼', '线下店', '线下会展']
+const seriesOptions = ['WARHAMMER 40,000', 'THE HORUS HERESY', 'SPACE MARINE 2', 'SECRET LEVEL']
 const sellerOptions = ['暗源旗舰店', '暗源线下店', '会展展台']
-const characterRoleOptions = ['连长', '战团长', '基因原体']
+const characterRoleOptions = ['连长', '战团长', '基因原体', '战团领袖', '连队领袖']
 
 const factionGroups = [
   {
@@ -182,6 +169,7 @@ const factionGroups = [
       '第十三军团 极限战士',
       '第十八军团 火蜥蜴',
       '第十九军团 暗鸦守卫',
+      '星界军',
       '禁军',
       '修女',
       '黑色圣堂',
@@ -201,7 +189,6 @@ const factionGroups = [
       '第十七军团 怀言者',
       '第二十军团 阿尔法军团',
       '黑色军团',
-      '堕落天使',
     ],
   },
 ]
@@ -264,6 +251,7 @@ function fromRow(row: ModelItemRow): ModelItem {
     currency: row.currency ?? 'CNY',
     purchasePlatform: row.purchase_platform,
     seller: row.seller,
+    productUrl: row.product_url ?? null,
     orderNo: row.order_no,
     status: normalizeStatus(row.status),
     tags: row.tags ?? [],
@@ -276,10 +264,9 @@ function fromRow(row: ModelItemRow): ModelItem {
 function formFromItem(item: ModelItem): ModelFormState {
   return {
     name: item.name,
-    brand: item.brand,
     ip: item.ip ?? '',
     universe: item.universe ?? '',
-    series: item.series ?? '',
+    series: normalizeModelSeries(item.series) ?? '',
     faction: item.faction ?? '',
     characterName: item.characterName ?? '',
     imageUrl: item.imageUrl ?? '',
@@ -290,10 +277,9 @@ function formFromItem(item: ModelItem): ModelFormState {
     currency: item.currency,
     purchasePlatform: item.purchasePlatform ?? '',
     seller: item.seller ?? '',
+    productUrl: item.productUrl ?? '',
     orderNo: item.orderNo ?? '',
     status: item.status,
-    tags: item.tags.join(', '),
-    note: item.note ?? '',
   }
 }
 
@@ -328,15 +314,12 @@ export function ModelItemsManager() {
   const [items, setItems] = useState<ModelItem[]>([])
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [updatingStatusId, setUpdatingStatusId] = useState<string | null>(null)
   const [uploading, setUploading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editingItem, setEditingItem] = useState<ModelItem | null>(null)
   const [previewItem, setPreviewItem] = useState<ModelItem | null>(null)
-  const [accessDialogOpen, setAccessDialogOpen] = useState(false)
-  const [accessInput, setAccessInput] = useState('')
-  const [accessError, setAccessError] = useState<string | null>(null)
-  const [pendingProtectedAction, setPendingProtectedAction] = useState<ProtectedAction | null>(null)
   const [sort, setSort] = useState<{ key: SortKey; direction: SortDirection } | null>(null)
   const [filters, setFilters] = useState<FilterState>({
     series: [],
@@ -347,12 +330,8 @@ export function ModelItemsManager() {
 
   const summary = useMemo(() => getModelSummary(items), [items])
   const seriesFilterOptions = useMemo(
-    () => uniqueOptions([...seriesOptions, ...items.map((item) => item.series)]),
+    () => uniqueOptions([...seriesOptions, ...items.map((item) => normalizeModelSeries(item.series))]),
     [items]
-  )
-  const factionFilterOptions = useMemo(
-    () => uniqueOptions(factionGroups.flatMap((group) => group.options)),
-    []
   )
   const characterFilterOptions = useMemo(
     () => uniqueOptions([...characterRoleOptions, ...items.map((item) => item.characterName)]),
@@ -361,7 +340,7 @@ export function ModelItemsManager() {
   const filteredItems = useMemo(
     () =>
       items.filter((item) => {
-        const matchesSeries = filters.series.length === 0 || (item.series ? filters.series.includes(item.series) : false)
+        const matchesSeries = filters.series.length === 0 || (item.series ? filters.series.includes(normalizeModelSeries(item.series) ?? '') : false)
         const matchesFaction = filters.faction.length === 0 || (item.faction ? filters.faction.includes(item.faction) : false)
         const matchesCharacter =
           filters.characterName.length === 0 || (item.characterName ? filters.characterName.includes(item.characterName) : false)
@@ -455,67 +434,41 @@ export function ModelItemsManager() {
   }, [])
 
   const openCreateDialog = () => {
+    setError(null)
     setEditingItem(null)
     setForm({ ...emptyForm, purchaseDate: new Date().toISOString().slice(0, 10) })
     setDialogOpen(true)
   }
 
   const openEditDialog = (item: ModelItem) => {
+    setError(null)
     setEditingItem(item)
     setForm(formFromItem(item))
     setDialogOpen(true)
   }
 
-  const hasModelAccess = () => {
+  const updateItemStatus = async (item: ModelItem, status: ModelItemStatus) => {
+    if (item.status === status || updatingStatusId) return
+    setUpdatingStatusId(item.id)
+    setError(null)
     try {
-      return sessionStorage.getItem(modelAccessSessionKey) === modelAccessKey
-    } catch {
-      return false
+      const supabase = createClient()
+      const { data, error: updateError } = await supabase.from('model_items')
+        .update({ status }).eq('id', item.id).select('*').single()
+      if (updateError) throw updateError
+      const updated = fromRow(data as ModelItemRow)
+      setItems((current) => current.map((entry) => entry.id === item.id ? updated : entry))
+    } catch (err) {
+      setError(getErrorMessage(err, '更新状态失败，请重试'))
+    } finally {
+      setUpdatingStatusId(null)
     }
   }
 
   const runProtectedAction = (action: ProtectedAction) => {
-    if (hasModelAccess()) {
-      if (action.type === 'create') openCreateDialog()
-      else openEditDialog(action.item)
-      return
-    }
-
-    setPendingProtectedAction(action)
-    setAccessInput('')
-    setAccessError(null)
-    setAccessDialogOpen(true)
-  }
-
-  const submitAccessKey = () => {
-    if (accessInput.trim() !== modelAccessKey) {
-      setAccessError('密钥不正确')
-      return
-    }
-
-    try {
-      sessionStorage.setItem(modelAccessSessionKey, modelAccessKey)
-    } catch {
-      // sessionStorage 不可用时仍允许本次已验证操作继续。
-    }
-
-    const action = pendingProtectedAction
-    setAccessDialogOpen(false)
-    setPendingProtectedAction(null)
-    setAccessInput('')
-    setAccessError(null)
-
-    if (action?.type === 'create') openCreateDialog()
-    if (action?.type === 'edit') openEditDialog(action.item)
-  }
-
-  const handleAccessDialogOpenChange = (open: boolean) => {
-    setAccessDialogOpen(open)
-    if (!open) {
-      setPendingProtectedAction(null)
-      setAccessInput('')
-      setAccessError(null)
-    }
+    if (action.type === 'create') openCreateDialog()
+    else if (action.type === 'edit') openEditDialog(action.item)
+    else void updateItemStatus(action.item, action.status)
   }
 
   const uploadImage = async (file: File) => {
@@ -553,12 +506,16 @@ export function ModelItemsManager() {
       return
     }
 
+    if (!isValidProductUrl(form.productUrl)) {
+      setError('商品地址请输入完整的 http:// 或 https:// 链接')
+      return
+    }
+
     setSaving(true)
     setError(null)
 
     const payload = {
       name: form.name.trim(),
-      brand: form.brand.trim() || 'JOYTOY',
       ip: toText(form.ip),
       universe: toText(form.universe),
       series: toText(form.series),
@@ -572,10 +529,9 @@ export function ModelItemsManager() {
       currency: form.currency,
       purchase_platform: toText(form.purchasePlatform),
       seller: toText(form.seller),
+      product_url: toText(form.productUrl),
       order_no: toText(form.orderNo),
       status: form.status,
-      tags: parseTags(form.tags),
-      note: toText(form.note),
     }
 
     try {
@@ -606,13 +562,14 @@ export function ModelItemsManager() {
           <SummaryCard title="模型数量">
             <SummaryStat label="总数" value={summary.totalCount} />
             <SummaryStat label={statusMeta.owned.label} value={summary.ownedCount} toneClassName={statusMeta.owned.toneClassName} />
-            <SummaryStat label={statusMeta.gifted.label} value={summary.giftedCount} toneClassName={statusMeta.gifted.toneClassName} />
             <SummaryStat label={statusMeta.preorder.label} value={summary.preorderCount} toneClassName={statusMeta.preorder.toneClassName} />
+            <SummaryStat label={statusMeta.gifted.label} value={summary.giftedCount} toneClassName={statusMeta.gifted.toneClassName} />
           </SummaryCard>
           <SummaryCard title="金额总览">
             <SummaryStat label="原价" value={summary.totalOriginal} formatValue={formatCurrency} />
-            <SummaryStat label="实付" value={summary.totalPaid} formatValue={formatCurrency} />
-            <SummaryStat label="优惠" value={summary.totalDiscount} formatValue={formatCurrency} />
+            <SummaryStat label="实付" value={summary.totalPaid} formatValue={formatCurrency} toneClassName={statusMeta.owned.toneClassName} />
+            <SummaryStat label="预付款" value={summary.totalPrepaid} formatValue={formatCurrency} toneClassName={statusMeta.preorder.toneClassName} />
+            <SummaryStat label="优惠" value={summary.totalDiscount} formatValue={formatCurrency} toneClassName={statusMeta.gifted.toneClassName} />
           </SummaryCard>
           <SummaryCard title="模型系列">
             <div className="col-span-2 flex flex-col gap-3">
@@ -679,15 +636,9 @@ export function ModelItemsManager() {
                   options={seriesFilterOptions}
                   allLabel="全部系列"
                 />
-                <MultiFilterSelect
-                  label="阵营"
-                  value={filters.faction}
-                  onClear={() => updateFilter('faction', [])}
-                  onToggle={(value) => toggleFilter('faction', value)}
-                  options={factionFilterOptions}
-                  groups={factionGroups}
-                  allLabel="全部阵营"
-                />
+                <Field label="阵营">
+                  <FactionSelect value={filters.faction} onChange={(value) => updateFilter('faction', value)} multiple />
+                </Field>
                 <MultiFilterSelect
                   label="角色"
                   value={filters.characterName}
@@ -706,9 +657,8 @@ export function ModelItemsManager() {
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead className="w-20">图片</TableHead>
-                      <TableHead className="w-36">名称</TableHead>
-                      <TableHead>分类</TableHead>
+                      <TableHead>模型</TableHead>
+                      <TableHead>系列</TableHead>
                       <TableHead>
                         <SortHeaderButton
                           active={sort?.key === 'purchaseDate'}
@@ -746,36 +696,40 @@ export function ModelItemsManager() {
                     {sortedItems.map((item) => (
                       <TableRow key={item.id}>
                         <TableCell>
-                          <div className="relative size-14 overflow-hidden rounded-md border bg-muted">
-                            {item.imageUrl ? (
-                              <button
-                                type="button"
-                                className="relative block size-full cursor-zoom-in focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                                onClick={() => setPreviewItem(item)}
-                                title="预览图片"
-                              >
-                                <Image src={item.imageUrl} alt={item.name} fill className="object-cover" sizes="56px" />
-                              </button>
-                            ) : (
-                              <div className="flex size-full items-center justify-center text-muted-foreground">
-                                <ImagePlus className="size-5" />
+                          <div className="flex min-w-56 items-center gap-3">
+                            <div className="relative size-14 shrink-0 overflow-hidden rounded-md border bg-muted">
+                              {item.imageUrl ? (
+                                <button
+                                  type="button"
+                                  className="relative block size-full cursor-zoom-in focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                  onClick={() => setPreviewItem(item)}
+                                  title="预览图片"
+                                >
+                                  <Image src={item.imageUrl} alt={item.name} fill className="object-cover" sizes="56px" />
+                                </button>
+                              ) : (
+                                <div className="flex size-full items-center justify-center text-muted-foreground">
+                                  <ImagePlus className="size-5" />
+                                </div>
+                              )}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="font-medium">{item.name}</div>
+                              <div className="mt-1 text-xs text-muted-foreground">
+                                {[item.faction, item.characterName].filter(Boolean).join(' / ') || '-'}
                               </div>
-                            )}
-                          </div>
-                        </TableCell>
-                        <TableCell className="w-48">
-                          <div className="font-medium">{item.name}</div>
-                          <div className="mt-1 text-xs text-muted-foreground">
-                            {[item.faction, item.characterName].filter(Boolean).join(' / ') || '-'}
+                              {item.productUrl && isValidProductUrl(item.productUrl) ? (
+                                <a href={item.productUrl} target="_blank" rel="noopener noreferrer" className="text-xs text-primary underline underline-offset-4">商品地址</a>
+                              ) : null}
+                            </div>
                           </div>
                         </TableCell>
                         <TableCell className="text-sm text-muted-foreground">
-                          <div>{item.ip || '-'}</div>
-                          <div>{item.series || '-'}</div>
+                          <div>{normalizeModelSeries(item.series) || '-'}</div>
                         </TableCell>
                         <TableCell className="w-36 text-sm text-muted-foreground">
                           <div>{item.purchaseDate || '-'}</div>
-                          <div>{[item.purchasePlatform, item.seller].filter(Boolean).join(' / ')}</div>
+                          <div>{item.seller}</div>
                         </TableCell>
                         <TableCell className="whitespace-nowrap text-right">
                           <div className="font-medium">
@@ -791,9 +745,27 @@ export function ModelItemsManager() {
                             : `¥${(item.originalPrice - item.purchasePrice).toLocaleString('zh-CN')}`}
                         </TableCell>
                         <TableCell className="whitespace-nowrap text-right">
-                          <Badge className={cn('whitespace-nowrap', statusMeta[item.status].toneClassName)} variant={statusMeta[item.status].badgeVariant}>
-                            {statusMeta[item.status].label}
-                          </Badge>
+                          <div className="flex items-center justify-end gap-2" aria-busy={updatingStatusId === item.id}>
+                            {updatingStatusId === item.id ? <Loader2 aria-label="正在保存状态" className="size-4 animate-spin" /> : null}
+                            <DropdownMenu>
+                              <DropdownMenuTrigger asChild>
+                                <Button variant="ghost" size="sm" className={cn('gap-1.5', statusMeta[item.status].toneClassName)} aria-label={`${item.name}的状态：${statusMeta[item.status].label}`} disabled={updatingStatusId !== null}>
+                                  <span className="size-1.5 rounded-full bg-current" aria-hidden="true" />
+                                  {statusMeta[item.status].label}
+                                  <ChevronDown className="size-3.5" />
+                                </Button>
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent align="end">
+                                <DropdownMenuRadioGroup value={item.status} onValueChange={(value) => runProtectedAction({ type: 'status', item, status: value as ModelItemStatus })}>
+                                  {statusOptions.map((option) => (
+                                    <DropdownMenuRadioItem key={option.value} value={option.value} className={option.className}>
+                                      {option.label}
+                                    </DropdownMenuRadioItem>
+                                  ))}
+                                </DropdownMenuRadioGroup>
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                          </div>
                         </TableCell>
                         <TableCell className="text-right">
                           <div className="flex justify-end gap-2">
@@ -816,32 +788,18 @@ export function ModelItemsManager() {
         <DialogContent className="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>{editingItem ? '编辑模型' : '新增模型'}</DialogTitle>
-            <DialogDescription>保存后会写入 Supabase `model_items` 表。图片会先上传到 Storage。</DialogDescription>
+            <DialogDescription>记录战锤模型的系列、阵营和购买信息。</DialogDescription>
           </DialogHeader>
 
           <div className="grid gap-4 md:grid-cols-2">
             <Field label="名称" required>
               <Input value={form.name} onChange={(event) => updateForm('name', event.target.value)} placeholder="模型名称" />
             </Field>
-            <Field label="品牌">
-              <Select value={form.brand} onChange={(value) => updateForm('brand', value)} options={brandOptions} />
-            </Field>
-            <Field label="IP">
-              <Select value={form.ip} onChange={(value) => updateForm('ip', value)} options={ipOptions} />
-            </Field>
-            <Field label="宇宙/时代">
-              <Select value={form.universe} onChange={(value) => updateForm('universe', value)} options={universeOptions} />
-            </Field>
             <Field label="系列">
               <Select value={form.series} onChange={(value) => updateForm('series', value)} options={seriesOptions} />
             </Field>
             <Field label="阵营">
-              <GroupedSelect
-                value={form.faction}
-                onChange={(value) => updateForm('faction', value)}
-                groups={factionGroups}
-                placeholder="选择阵营"
-              />
+              <FactionSelect value={form.faction ? [form.faction] : []} onChange={(value) => updateForm('faction', value[0] ?? '')} />
             </Field>
             <Field label="角色/单位">
               <OptionalSelect
@@ -852,11 +810,7 @@ export function ModelItemsManager() {
               />
             </Field>
             <Field label="状态">
-              <OptionSelect
-                value={form.status}
-                onChange={(value) => updateForm('status', value as ModelItemStatus)}
-                options={statusOptions}
-              />
+              <OptionSelect value={form.status} onChange={(value) => updateForm('status', value as ModelItemStatus)} options={statusOptions} label="模型状态" />
             </Field>
             <Field label="购买日期">
               <DatePicker value={form.purchaseDate} onChange={(value) => updateForm('purchaseDate', value)} />
@@ -867,19 +821,14 @@ export function ModelItemsManager() {
             <Field label="实付">
               <Input type="number" value={form.purchasePrice} onChange={(event) => updateForm('purchasePrice', event.target.value)} placeholder="199" />
             </Field>
-            <Field label="购买平台">
-              <Select
-                value={form.purchasePlatform}
-                onChange={(value) => updateForm('purchasePlatform', value)}
-                options={purchasePlatformOptions}
-              />
-            </Field>
             <Field label="卖家">
               <Select value={form.seller} onChange={(value) => updateForm('seller', value)} options={sellerOptions} />
             </Field>
-            <Field label="标签">
-              <Input value={form.tags} onChange={(event) => updateForm('tags', event.target.value)} placeholder="40K, 待发货, Ultramarines" />
-            </Field>
+            <div className="md:col-span-2">
+              <Field label="商品地址">
+                <Input aria-label="商品地址" type="url" value={form.productUrl} onChange={(event) => updateForm('productUrl', event.target.value)} placeholder="https://…（选填）" />
+              </Field>
+            </div>
             <div className="md:col-span-2">
               <Field label="图片">
                 <div className="grid gap-3 md:grid-cols-[120px_1fr]">
@@ -913,13 +862,9 @@ export function ModelItemsManager() {
                 </div>
               </Field>
             </div>
-            <div className="md:col-span-2">
-              <Field label="备注">
-                <Textarea value={form.note} onChange={(event) => updateForm('note', event.target.value)} placeholder="补充说明、到货情况、配件信息等" />
-              </Field>
-            </div>
           </div>
 
+          {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
           <DialogFooter>
             <Button variant="outline" onClick={() => setDialogOpen(false)} disabled={saving || uploading}>
               取消
@@ -928,37 +873,6 @@ export function ModelItemsManager() {
               {saving ? <Loader2 className="mr-2 size-4 animate-spin" /> : null}
               保存
             </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={accessDialogOpen} onOpenChange={handleAccessDialogOpenChange}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>请输入文本密钥</DialogTitle>
-            <DialogDescription>验证通过后，本标签页内可继续新增或编辑模型。</DialogDescription>
-          </DialogHeader>
-          <div className="space-y-2">
-            <Input
-              id="model-access-key"
-              value={accessInput}
-              onChange={(event) => {
-                setAccessInput(event.target.value)
-                setAccessError(null)
-              }}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') submitAccessKey()
-              }}
-              autoFocus
-              placeholder="请输入密钥"
-            />
-            {accessError ? <p className="text-sm text-destructive">{accessError}</p> : null}
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => handleAccessDialogOpenChange(false)}>
-              取消
-            </Button>
-            <Button onClick={submitAccessKey}>验证</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -1023,7 +937,7 @@ function ModelSummarySkeleton() {
           </CardHeader>
           <CardContent>
             <div className="grid grid-cols-2 gap-4">
-              {Array.from({ length: cardIndex === 2 ? 4 : 3 }).map((__, statIndex) => (
+              {Array.from({ length: 4 }).map((__, statIndex) => (
                 <div key={statIndex} className={cardIndex === 2 ? 'col-span-2 flex items-center justify-between gap-4' : undefined}>
                   <Skeleton className={cn('h-7', cardIndex === 2 ? 'w-36' : 'w-20')} />
                   {cardIndex === 2 ? <Skeleton className="h-7 w-8" /> : <Skeleton className="mt-2 h-4 w-14" />}
@@ -1048,9 +962,8 @@ function ModelTableSkeleton() {
       <Table>
         <TableHeader>
           <TableRow>
-            <TableHead className="w-20">图片</TableHead>
-            <TableHead className="w-36">名称</TableHead>
-            <TableHead>分类</TableHead>
+            <TableHead>模型</TableHead>
+            <TableHead>系列</TableHead>
             <TableHead>购买</TableHead>
             <TableHead className="w-22 text-right">价格</TableHead>
             <TableHead className="w-22 text-right">优惠</TableHead>
@@ -1062,10 +975,10 @@ function ModelTableSkeleton() {
           {Array.from({ length: 6 }).map((_, index) => (
             <TableRow key={index}>
               <TableCell>
-                <Skeleton className="h-14 w-14 rounded-md" />
-              </TableCell>
-              <TableCell>
-                <Skeleton className="h-4 w-28" />
+                <div className="flex items-center gap-3">
+                  <Skeleton className="h-14 w-14 rounded-md" />
+                  <div className="space-y-2"><Skeleton className="h-4 w-28" /><Skeleton className="h-3 w-36" /></div>
+                </div>
               </TableCell>
               <TableCell>
                 <div className="space-y-2">
@@ -1108,34 +1021,8 @@ function FilterSkeleton() {
   )
 }
 
-function getModelSummary(items: ModelItem[]) {
-  const totalOriginal = items.reduce((sum, item) => sum + (item.originalPrice ?? 0), 0)
-  const totalPaid = items.reduce((sum, item) => sum + (item.purchasePrice ?? 0), 0)
-  const totalDiscount = totalOriginal - totalPaid
-  const seriesCounts = Array.from(
-    items.reduce((counts, item) => {
-      const series = normalizeModelSeries(item.series) ?? '未分类'
-      counts.set(series, (counts.get(series) ?? 0) + 1)
-      return counts
-    }, new Map<string, number>())
-  )
-    .map(([name, count]) => ({ name, count }))
-    .sort((first, second) => second.count - first.count || first.name.localeCompare(second.name, 'zh-CN'))
-
-  return {
-    totalCount: items.length,
-    ownedCount: items.filter((item) => item.status === 'owned').length,
-    giftedCount: items.filter((item) => item.status === 'gifted').length,
-    preorderCount: items.filter((item) => item.status === 'preorder').length,
-    totalOriginal,
-    totalPaid,
-    totalDiscount,
-    seriesCounts,
-  }
-}
-
 function formatCurrency(value: number) {
-  return `¥${Math.max(0, value).toLocaleString('zh-CN', { maximumFractionDigits: 0 })}`
+  return `¥${Math.max(0, value).toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`
 }
 
 function SortHeaderButton({
@@ -1172,7 +1059,6 @@ function MultiFilterSelect({
   onClear,
   onToggle,
   options,
-  groups,
   allLabel,
 }: {
   label: string
@@ -1180,11 +1066,10 @@ function MultiFilterSelect({
   onClear: () => void
   onToggle: (value: string) => void
   options: string[]
-  groups?: Array<{ label: string; options: string[] }>
   allLabel: string
 }) {
   const displayText = value.length === 0 ? allLabel : value.length === 1 ? value[0] : `已选 ${value.length} 项`
-  const optionGroups = groups ?? [{ label: '', options }]
+  const optionGroups = [{ label: '', options }]
 
   return (
     <div className="space-y-2 text-sm font-medium">
@@ -1265,6 +1150,7 @@ function Select({
 type SelectOption = {
   value: string
   label: string
+  className?: string
 }
 
 function SelectTrigger({
@@ -1298,19 +1184,35 @@ function OptionSelect({
   onChange,
   options,
   placeholder,
+  label = '选择选项',
+  disabled = false,
 }: {
   value: string
   onChange: (value: string) => void
   options: SelectOption[]
   placeholder?: string
+  label?: string
+  disabled?: boolean
 }) {
   const selectedOption = options.find((option) => option.value === value)
   const displayText = selectedOption?.label ?? placeholder ?? '请选择'
 
+  if (options.length <= 3) {
+    return (
+      <Tabs value={value} onValueChange={onChange}>
+        <TabsList className="w-full" aria-label={label}>
+          {options.map((option) => (
+            <TabsTrigger key={option.value} value={option.value} disabled={disabled} className={cn(option.className, option.className && (option.value === 'owned' ? 'data-active:text-emerald-600 dark:data-active:text-emerald-400' : option.value === 'preorder' ? 'data-active:text-destructive dark:data-active:text-destructive' : 'data-active:text-muted-foreground dark:data-active:text-muted-foreground'))}>{option.label}</TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
+    )
+  }
+
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <SelectTriggerButton label={displayText} isPlaceholder={!selectedOption} />
+        <SelectTriggerButton label={displayText} isPlaceholder={!selectedOption} disabled={disabled} />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start">
         <DropdownMenuRadioGroup value={value} onValueChange={onChange}>
@@ -1325,40 +1227,40 @@ function OptionSelect({
   )
 }
 
-function GroupedSelect({
-  value,
-  onChange,
-  groups,
-  placeholder,
-}: {
-  value: string
-  onChange: (value: string) => void
-  groups: Array<{ label: string; options: string[] }>
-  placeholder?: string
+function FactionSelect({ value, onChange, multiple = false }: {
+  value: string[]
+  onChange: (value: string[]) => void
+  multiple?: boolean
 }) {
-  const selectedGroup = groups.find((group) => group.options.includes(value))
-  const displayText = value || placeholder || '请选择'
-
+  const placeholder = multiple ? '全部阵营' : '选择阵营'
+  const displayText = value.length === 0 ? placeholder : value.length === 1 ? value[0] : `已选 ${value.length} 项`
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <SelectTriggerButton label={displayText} isPlaceholder={!selectedGroup} />
+        <SelectTriggerButton label={displayText} isPlaceholder={value.length === 0} />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start">
-        <DropdownMenuRadioGroup value={value} onValueChange={onChange}>
-          <DropdownMenuRadioItem value="">{placeholder ?? '请选择'}</DropdownMenuRadioItem>
-          {groups.map((group) => (
-            <div key={group.label}>
-              <DropdownMenuSeparator />
-              <DropdownMenuLabel>{group.label}</DropdownMenuLabel>
+      <DropdownMenuContent align="start" collisionPadding={16} className="max-h-[min(32rem,var(--radix-dropdown-menu-content-available-height))] w-[580px] max-w-[calc(100vw-2rem)] overflow-y-auto p-3">
+        <DropdownMenuItem onSelect={() => onChange([])}>{placeholder}</DropdownMenuItem>
+        <div className="grid grid-cols-2 divide-x">
+          {factionGroups.map((group) => (
+            <div key={group.label} className="min-w-0 px-1 sm:px-2">
+              <DropdownMenuLabel className="text-base">{group.label}</DropdownMenuLabel>
               {group.options.map((option) => (
-                <DropdownMenuRadioItem key={option} value={option}>
+                <DropdownMenuCheckboxItem
+                  key={option}
+                  className="min-h-10 text-sm tracking-normal"
+                  checked={value.includes(option)}
+                  onSelect={(event) => { if (multiple) event.preventDefault() }}
+                  onCheckedChange={(checked) => onChange(multiple
+                    ? checked ? [...value, option] : value.filter((entry) => entry !== option)
+                    : checked ? [option] : [])}
+                >
                   {option}
-                </DropdownMenuRadioItem>
+                </DropdownMenuCheckboxItem>
               ))}
             </div>
           ))}
-        </DropdownMenuRadioGroup>
+        </div>
       </DropdownMenuContent>
     </DropdownMenu>
   )

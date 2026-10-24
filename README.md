@@ -1,10 +1,10 @@
 # XKHub
 
-Personal data dashboard for models, games, trophies, spending, and future AI workflows.
+个人数据后台，集中管理模型收藏与 PSN 奖杯。
 
 ## Stack
 
-- Next.js 14 App Router
+- Next.js 16 App Router
 - React + TypeScript
 - Tailwind CSS
 - shadcn/ui-style local components
@@ -12,10 +12,11 @@ Personal data dashboard for models, games, trophies, spending, and future AI wor
 
 ## Current Modules
 
-- `/models`: model collection CRUD, image upload, Supabase-only data source
-- `/games`: schema draft for games and PSN trophies
-- `/insights`: derived spending and collection metrics
-- `/ai`: placeholder for AI data assistant
+- `/`: 模型收藏总览，月度趋势支持数量 / 金额切换，展示系列和价格区间分布
+- `/models`: 模型收藏录入、编辑、图片上传和筛选，使用 Supabase 数据
+- `/games`: PSN 账户、游戏时长、奖杯进度、同步和快照
+
+本月动态、统计分析、AI 助手和 PS 游戏购买页面已移除。历史数据库表和 SQL 脚本保留，不删除已有数据。
 
 ## Supabase Setup
 
@@ -25,7 +26,8 @@ Run these scripts in Supabase SQL Editor:
 2. `database/model_items_open_rls_policies.sql` if RLS blocks frontend CRUD
 3. `database/alter_model_items_add_gifted_status.sql` if the table was created before `gifted` status was added
 4. `database/init_psn.sql` for PSN game, playtime, trophy, and manual purchase tables
-5. `database/alter_psn_add_title_links.sql` if the PSN tables were created before trophy-title links were added
+5. `database/alter_model_items_add_product_url.sql` for product URLs and the preorder default
+6. `database/alter_psn_add_title_links.sql` if the PSN tables were created before trophy-title links were added
 
 The model image Storage bucket defaults to `model-images`.
 
@@ -111,3 +113,15 @@ npx tsc --noEmit
 npm run lint
 npm run build
 ```
+
+## 账号与访问权限
+
+- `/` 为独立公开首页；原图表总览移至 `/dashboard`，通过 `public_model_chart_data()` 读取汇总。首页右上角提供登录和管理员后台入口。
+- `/dashboard`、`/models`、`/games` 和 PSN 接口仅允许已验证邮箱 `xk.ai@icloud.com` 的管理员访问；其他注册账号只能进入个人账号设置。
+- 管理员判断由数据库 `is_admin()` 查询 Auth 用户记录完成，不能通过修改用户 metadata 或前端状态获得权限。
+- 数据库权限迁移：`supabase/migrations/20261024112700_admin_auth_and_public_charts.sql`。已移除旧的前端文本密钥验证。
+- `/login` 支持邮箱注册、密码登录、密码重设和通行密钥；`/account` 支持昵称、密码和通行密钥管理。
+- Supabase Site URL 为 `https://www.xiaokai.wang`；邮箱回调允许该域名及 `http://localhost:3000` 的 `/auth/callback`。
+- Passkey RP ID 为 `www.xiaokai.wang`，Origin 为 `https://www.xiaokai.wang`。本地可测试邮箱登录，但 Touch ID 注册和登录应在正式域名上完成，不能把 localhost 的凭据用于正式网站。
+- Supabase Passkey API 仍为实验性；保留邮箱密码作为恢复方式。首次注册、邮箱验证和设备生物识别必须由账号本人完成。
+- 正式开放邮箱注册前应配置自定义 SMTP；内置发信服务受收件人及发送频率限制。

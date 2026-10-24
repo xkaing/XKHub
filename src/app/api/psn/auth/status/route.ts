@@ -1,3 +1,4 @@
+import { getAccount } from '@/lib/auth/server'
 import { createClient } from '@supabase/supabase-js'
 import { NextResponse } from 'next/server'
 
@@ -13,6 +14,8 @@ type TokenRow = {
 }
 
 export async function GET() {
+  const { user, isAdmin } = await getAccount()
+  if (!user || !isAdmin) return NextResponse.json({ error: '需要管理员登录' }, { status: user ? 403 : 401 })
   if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) {
     return NextResponse.json({
       configured: false,

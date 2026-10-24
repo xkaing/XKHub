@@ -1,3 +1,4 @@
+import { getAccount } from '@/lib/auth/server'
 import { execFile } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -62,6 +63,9 @@ type GameRow = {
 }
 
 export async function POST(request: Request) {
+  const { user, isAdmin } = await getAccount()
+  if (!user || !isAdmin) return NextResponse.json({ error: '需要管理员登录' }, { status: user ? 403 : 401 })
+  if (request.headers.get('origin') !== new URL(request.url).origin) return NextResponse.json({ error: '请求来源无效' }, { status: 403 })
   if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) {
     return NextResponse.json(
       {
@@ -82,7 +86,6 @@ export async function POST(request: Request) {
       const snapshot = await saveSnapshotFromStoredPsnData()
 
       revalidatePath('/games')
-      revalidatePath('/monthly')
 
       return NextResponse.json({
         message: `已记录快照（上次同步：${formatShanghaiDate(snapshot.lastSyncedAt)}，${snapshot.gameCount} 个游戏）。`,
@@ -110,7 +113,6 @@ export async function POST(request: Request) {
     )
 
     revalidatePath('/games')
-    revalidatePath('/monthly')
 
     return NextResponse.json({
       message: '同步完成，列表已刷新。',
