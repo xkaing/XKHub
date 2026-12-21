@@ -30,6 +30,10 @@ const nextConfig = {
     remotePatterns: [
       {
         protocol: 'https',
+        hostname: 'media.rawg.io',
+      },
+      {
+        protocol: 'https',
         hostname: '**.supabase.co',
       },
       {
