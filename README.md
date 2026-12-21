@@ -49,6 +49,14 @@ npm run dev
 
 Open `http://localhost:3000/models`.
 
+## RAWG 游戏目录
+
+管理员登录后，从 `/games` 点击「查游戏（RAWG）」进入 PS5 搜索。游戏目录不写入 Supabase、也不依赖 PSN 同步结果；站内管理员登录沿用 Supabase。点开游戏才加载详情和简介，通用发售日期不冒充 PS5 发售日期。
+
+1. 通过 [RAWG API 页面](https://rawg.io/apidocs) 获取自己的 API Key。
+2. 在本地 `.env.local` 或部署环境添加 `RAWG_API_KEY`，重启或重新部署。不要使用 `NEXT_PUBLIC_` 前缀，也不要提交真实密钥。
+3. 验证「黑神话：悟空 / Black Myth: Wukong」「剑星 / Stellar Blade」的中英文查询，以及双平台游戏的 PS5 筛选。更多中文名取决于数据源；搜不到时可用英文原名。
+
 ## PSN Sync
 
 Install the PSN schema in Supabase first:

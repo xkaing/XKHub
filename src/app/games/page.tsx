@@ -1,3 +1,5 @@
+import Link from 'next/link'
+import { Button } from '@/components/ui/button'
 import { requireAdmin } from '@/lib/auth/server'
 import { AppShell } from '@/components/app-shell'
 import { GamesTable } from '@/components/games/games-table'
@@ -20,6 +22,10 @@ export default async function GamesPage() {
         title="PSN 奖杯"
         description="从 PSN 同步的游戏列表、游玩时长和奖杯完成度。"
       />
+
+      <div>
+        <Button asChild variant="outline" size="sm"><Link href="/games/catalog">查游戏（RAWG）</Link></Button>
+      </div>
 
       <PsnAccountOverview summary={summary} />
 
